@@ -86,7 +86,8 @@ internal class MarkerFactory(
 
     /**
      * Attaches a [org.openrewrite.gradle.marker.GradleProject] marker to [sf] when [resolutionResult] contains project data
-     * for the build file's Gradle project path. Returns [sf] unchanged when data is unavailable.
+     * for the build file's Gradle project path. Returns [sf] unchanged when data is unavailable or
+     * the build file cannot be matched to a known project path.
      */
     fun addGradleProjectMarker(
         sf: SourceFile,
@@ -96,6 +97,12 @@ internal class MarkerFactory(
         val gradleProjectData = resolutionResult.gradleProjectData ?: return sf
         val buildFile = projectDir.resolve(sf.sourcePath)
         val projectPath = resolveGradleProjectPath(buildFile, projectDir, gradleProjectData.keys)
+            ?: run {
+                logger.debug(
+                    "Skipping GradleProject marker for ${sf.sourcePath}: no matching Gradle project path"
+                )
+                return sf
+            }
         val projectData = gradleProjectData[projectPath] ?: return sf
         val projectDirectory = resolveProjectDirectory(projectDir, projectPath)
         val marker =
@@ -131,19 +138,19 @@ internal class MarkerFactory(
 
     /**
      * Maps a build file path to a Gradle project path (e.g. `":"` for root,
-     * `":api"` for a subproject whose build file is at `api/build.gradle`).
+     * `":api"` for a subproject whose build file is at `api/build.gradle`), or null when no path matches.
      */
     private fun resolveGradleProjectPath(
         buildFile: Path,
         projectDir: Path,
         availablePaths: Set<String>
-    ): String {
+    ): String? {
         val parentDir = buildFile.parent?.let {
             projectDir.relativize(it).toString().replace('\\', '/')
         } ?: ""
         return availablePaths.find { path ->
             path.trimStart(':').replace(':', '/') == parentDir
-        } ?: ":"
+        }
     }
 
     /**
