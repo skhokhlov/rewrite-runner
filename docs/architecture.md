@@ -146,7 +146,13 @@ project directory plus the parse-failure accumulator and returns either a
 - **Stage 3** (`BuildFileParseStage`): Parses `pom.xml` and `build.gradle(.kts)` statically (no subprocess) for all discovered modules, then resolves via full Maven Resolver POM traversal to obtain transitive dependencies. Falls through when no build files exist or resolution fails.
 - **Stage 4** (`LocalRepositoryStage` adapter): Created lazily for the current project through
   the `LstBuilder` constructor parameter `localRepositoryStageFactory`, which callers can substitute
-  without subclassing the builder. The default scans `~/.m2` and `~/.gradle/caches` for already-cached JARs matching Stage 3's declared coordinates. Falls through when no cached JARs are found, leaving the orchestrator to produce the single empty result.
+  without subclassing the builder. The default scans global and project-local Maven/Gradle caches
+  for already-cached JARs matching Stage 3's declared coordinates. Gradle lookup requires adjacent
+  group/artifact/version path components and the exact unclassified `artifact-version.jar` filename;
+  version prefixes and classified JARs cannot substitute for compiled classes. Maven caches take
+  precedence over Gradle caches, with the global root before the project-local root for each tool.
+  Falls through when no cached JARs are found, leaving the orchestrator to produce the single empty
+  result.
 
 Stages 1 and 2 use the build-unit model recorded in
 [`docs/adr/0001-build-unit-classpath-resolution.md`](adr/0001-build-unit-classpath-resolution.md).

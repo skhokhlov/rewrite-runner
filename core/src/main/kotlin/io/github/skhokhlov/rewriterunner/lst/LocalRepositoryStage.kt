@@ -126,18 +126,17 @@ open class LocalRepositoryStage internal constructor(
 
     private fun findInGradleCache(coordinate: String): Path? {
         val (groupId, artifactId, version) = parseCoord(coordinate) ?: return null
+        val artifactPath = Paths.get(groupId, artifactId, version)
         for (root in gradleCacheRoots) {
             if (!root.exists()) continue
-            // Walk modules-*/files-*/<groupId>/<artifactId>/<version>/**/*.jar
+            // Match the exact identity in modules-*/files-*/<group>/<artifact>/<version>/<hash>/<jar>.
             val jar = root.toFile()
                 .walkTopDown()
                 .maxDepth(8)
                 .filter { file ->
                     file.isFile &&
-                        file.extension == "jar" &&
-                        file.name.startsWith("$artifactId-$version") &&
-                        file.path.contains("/$groupId/") &&
-                        file.path.contains("/$artifactId/")
+                        file.name == "$artifactId-$version.jar" &&
+                        file.toPath().parent?.parent?.endsWith(artifactPath) == true
                 }
                 .map { it.toPath() }
                 .firstOrNull()
