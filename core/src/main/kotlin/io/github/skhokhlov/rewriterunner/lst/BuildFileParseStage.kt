@@ -211,11 +211,15 @@ open class BuildFileParseStage(
     private fun collectModuleDirs(dir: Path, found: MutableSet<Path>, depth: Int) {
         if (depth >= 3) return
         try {
-            val model =
-                dir.resolve("pom.xml").toFile().inputStream().use { MavenXpp3Reader().read(it) }
+            val aggregatorPom = dir.resolve("pom.xml")
+            val model = aggregatorPom.toFile().inputStream().use { MavenXpp3Reader().read(it) }
             for (module in model.modules) {
                 val moduleDir = dir.resolve(module)
-                if (moduleDir.resolve("pom.xml").exists() && found.add(moduleDir)) {
+                if (!moduleDir.resolve("pom.xml").exists()) {
+                    logger.warn(
+                        "Stage 3: missing pom.xml for Maven module '$module' declared in $aggregatorPom"
+                    )
+                } else if (found.add(moduleDir)) {
                     collectModuleDirs(moduleDir, found, depth + 1)
                 }
             }

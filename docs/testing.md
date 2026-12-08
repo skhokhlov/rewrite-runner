@@ -104,6 +104,7 @@ core/src/test/kotlin/.../
 │   ├── DependencyResolutionStageTest.kt
 │   ├── DependencyResolutionStageResolveClasspathTest.kt
 │   ├── BuildFileParseStageTest.kt
+│   ├── MavenModuleDiscoveryTest.kt ← missing-module warnings and valid-module continuation
 │   ├── LocalRepositoryStageTest.kt
 │   ├── GatherDeclaredCoordinatesTest.kt
 │   ├── GradleVersionParsingTest.kt
