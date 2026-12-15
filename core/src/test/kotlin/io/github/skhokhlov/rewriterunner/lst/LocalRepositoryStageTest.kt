@@ -200,6 +200,96 @@ class LocalRepositoryStageTest :
             )
         }
 
+        test("Gradle cache does not satisfy a coordinate with a longer version") {
+            seedJar(
+                userHome,
+                ".gradle/caches/modules-2/files-2.1/com.example/lib/1.20/hash/lib-1.20.jar"
+            )
+
+            val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                .findAvailableJars(listOf("com.example:lib:1.2"))
+
+            assertEquals(emptyList(), result)
+        }
+
+        test("Gradle cache requires adjacent group artifact and version directories") {
+            seedJar(
+                userHome,
+                ".gradle/caches/modules-2/files-2.1/com.example/lib/1.20/hash/lib-1.2.jar"
+            )
+            seedJar(
+                projectDir,
+                ".gradle/caches/modules-2/files-2.1/com.example/nested/lib/1.2/hash/lib-1.2.jar"
+            )
+
+            val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                .findAvailableJars(listOf("com.example:lib:1.2"))
+
+            assertEquals(emptyList(), result)
+        }
+
+        listOf("sources", "javadoc", "tests").forEach { classifier ->
+            test("Gradle cache does not use a $classifier JAR for an unclassified coordinate") {
+                seedJar(
+                    userHome,
+                    ".gradle/caches/modules-2/files-2.1/com.example/lib/1.2/hash/" +
+                        "lib-1.2-$classifier.jar"
+                )
+
+                val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                    .findAvailableJars(listOf("com.example:lib:1.2"))
+
+                assertEquals(emptyList(), result)
+            }
+        }
+
+        test("Gradle cache does not satisfy a coordinate from another group") {
+            seedJar(
+                userHome,
+                ".gradle/caches/modules-2/files-2.1/org.other/lib/1.2/hash/lib-1.2.jar"
+            )
+
+            val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                .findAvailableJars(listOf("com.example:lib:1.2"))
+
+            assertEquals(emptyList(), result)
+        }
+
+        listOf(false, true).forEach { exactFirst ->
+            test(
+                "Gradle cache selects exact coordinate among conflicts with exactFirst=$exactFirst"
+            ) {
+                val cachePath = ".gradle/caches/modules-2/files-2.1"
+                val exact = "$cachePath/com.example/lib/1.2/hash/lib-1.2.jar"
+                val conflicts = listOf(
+                    "$cachePath/com.example/lib/1.20/hash/lib-1.20.jar",
+                    "$cachePath/com.example/lib/1.2/sources/lib-1.2-sources.jar",
+                    "$cachePath/com.example/lib/1.2/javadoc/lib-1.2-javadoc.jar",
+                    "$cachePath/com.example/lib/1.2/tests/lib-1.2-tests.jar",
+                    "$cachePath/org.other/lib/1.2/hash/lib-1.2.jar"
+                )
+                val entries = if (exactFirst) listOf(exact) + conflicts else conflicts + exact
+                entries.forEach { seedJar(userHome, it) }
+
+                val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                    .findAvailableJars(listOf("com.example:lib:1.2"))
+
+                assertEquals(listOf(userHome.resolve(exact)), result)
+            }
+        }
+
+        test("Gradle cache falls back to the exact project-local artifact after global conflicts") {
+            val cachePath = ".gradle/caches/modules-2/files-2.1/com.example/lib"
+            seedJar(userHome, "$cachePath/1.20/hash/lib-1.20.jar")
+            seedJar(userHome, "$cachePath/1.2/sources/lib-1.2-sources.jar")
+            val jar = seedJar(projectDir, "$cachePath/1.2/hash/lib-1.2.jar")
+
+            val result = LocalRepositoryStage(projectDir, NoOpRunnerLogger, userHome)
+                .findAvailableJars(listOf("com.example:lib:1.2"))
+
+            assertEquals(listOf(jar), result)
+        }
+
         test("prefers global m2 over project-local m2 for same coordinate") {
             val relativePath = ".m2/repository/com/example/lib/1.0/lib-1.0.jar"
             val globalJar = seedJar(userHome, relativePath)
