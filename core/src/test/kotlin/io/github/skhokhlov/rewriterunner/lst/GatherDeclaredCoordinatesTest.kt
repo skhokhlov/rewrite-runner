@@ -2,6 +2,7 @@ package io.github.skhokhlov.rewriterunner.lst
 
 import io.github.skhokhlov.rewriterunner.AetherContext
 import io.github.skhokhlov.rewriterunner.NoOpRunnerLogger
+import io.github.skhokhlov.rewriterunner.RunnerLogger
 import io.github.skhokhlov.rewriterunner.config.ToolConfig
 import io.github.skhokhlov.rewriterunner.lst.utils.ClasspathResolutionResult
 import io.kotest.core.spec.style.FunSpec
@@ -10,7 +11,9 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -217,47 +220,65 @@ class GatherDeclaredCoordinatesTest :
             }
         }
 
-        test("returns empty list when no build file exists") {
-            val noOpDepStage =
-                object :
-                    DependencyResolutionStage(
-                        AetherContext.build(
-                            projectDir.resolve("cache").resolve("repository"),
-                            logger = NoOpRunnerLogger
-                        ),
-                        NoOpRunnerLogger
-                    ) {
-                    override fun resolve(
-                        projectDir: Path,
-                        parseFailures: MutableList<io.github.skhokhlov.rewriterunner.ParseFailure>
-                    ): ClasspathResolutionResult? = null
-                }
+        test("dependency-free projects return no coordinates without a failure warning") {
+            val logger = CoordinateGatheringLogger()
+            val context = AetherContext.build(projectDir.resolve("repository"), logger = logger)
+            val builder = LstBuilder(
+                logger = logger,
+                cacheDir = projectDir.resolve("cache"),
+                toolConfig = ToolConfig(logger = logger),
+                aetherContext = context
+            )
 
-            val coords = lstBuilder(noOpDepStage).gatherDeclaredCoordinates(projectDir)
-            assertEquals(0, coords.size, "Should return empty list when no build file present")
+            assertTrue(builder.gatherDeclaredCoordinates(projectDir).isEmpty())
+            projectDir.resolve("pom.xml").writeText("<project><dependencies/></project>")
+            assertTrue(builder.gatherDeclaredCoordinates(projectDir).isEmpty())
+            assertTrue(logger.warnings.isEmpty(), logger.warnings.toString())
         }
 
-        test("returns empty list when depResolutionStage parseMavenDependencies throws") {
-            projectDir.resolve("pom.xml").writeText("<project><invalid/></project>")
+        test("warns about coordinate gathering failure and recovers with no coordinates") {
+            val logger = CoordinateGatheringLogger()
+            val context = AetherContext.build(projectDir.resolve("repository"), logger = logger)
+            val throwingBuildStage = object : BuildFileParseStage(context, logger) {
+                override fun gatherAllCoordinates(projectDir: Path): List<String> =
+                    throw IllegalStateException("descriptor read failed")
+            }
+            val builder = LstBuilder(
+                logger = logger,
+                cacheDir = projectDir.resolve("cache"),
+                toolConfig = ToolConfig(logger = logger),
+                aetherContext = context,
+                buildFileParseStage = throwingBuildStage
+            )
 
-            val throwingDepStage =
-                object :
-                    DependencyResolutionStage(
-                        AetherContext.build(
-                            projectDir.resolve("cache").resolve("repository"),
-                            logger = NoOpRunnerLogger
-                        ),
-                        NoOpRunnerLogger
-                    ) {
-                    override fun resolve(
-                        projectDir: Path,
-                        parseFailures: MutableList<io.github.skhokhlov.rewriterunner.ParseFailure>
-                    ): ClasspathResolutionResult? = throw RuntimeException("Simulated failure")
-                }
+            assertTrue(builder.gatherDeclaredCoordinates(projectDir).isEmpty())
+            val warning = logger.warnings.single()
+            assertTrue(warning.contains("Stage 4"), warning)
+            assertTrue(warning.contains("IllegalStateException"), warning)
+            assertTrue(warning.contains("descriptor read failed"), warning)
+        }
 
-            // gatherDeclaredCoordinates must not propagate the exception
-            val coords = lstBuilder(throwingDepStage).gatherDeclaredCoordinates(projectDir)
-            assertEquals(0, coords.size, "Should return empty on exception, not propagate it")
+        test("fatal JVM errors while gathering coordinates propagate unchanged") {
+            val context = AetherContext.build(
+                projectDir.resolve("repository"),
+                logger = NoOpRunnerLogger
+            )
+            val failure = OutOfMemoryError("simulated fatal error")
+            val throwingBuildStage = object : BuildFileParseStage(context, NoOpRunnerLogger) {
+                override fun gatherAllCoordinates(projectDir: Path): List<String> = throw failure
+            }
+            val builder = LstBuilder(
+                logger = NoOpRunnerLogger,
+                cacheDir = projectDir.resolve("cache"),
+                toolConfig = ToolConfig(logger = NoOpRunnerLogger),
+                aetherContext = context,
+                buildFileParseStage = throwingBuildStage
+            )
+
+            assertSame(
+                failure,
+                assertFailsWith<OutOfMemoryError> { builder.gatherDeclaredCoordinates(projectDir) }
+            )
         }
 
         test("coordinates do not contain file-path separators") {
@@ -299,3 +320,11 @@ class GatherDeclaredCoordinatesTest :
             }
         }
     })
+
+private class CoordinateGatheringLogger : RunnerLogger by NoOpRunnerLogger {
+    val warnings = mutableListOf<String>()
+
+    override fun warn(message: String) {
+        warnings += message
+    }
+}

@@ -617,7 +617,11 @@ open class LstBuilder @JvmOverloads constructor(
      */
     internal fun gatherDeclaredCoordinates(projectDir: Path): List<String> = try {
         buildFileParseStage.gatherAllCoordinates(projectDir)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        logger.warn(
+            "Failed to gather declared coordinates for Stage 4 (local cache): $e; " +
+                "proceeding without declared coordinates"
+        )
         emptyList()
     }
 
