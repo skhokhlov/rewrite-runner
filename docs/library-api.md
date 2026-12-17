@@ -55,18 +55,21 @@ val result = RewriteRunner.builder()
 > (10 minutes by default), so its timeout must elapse before fallback work can begin.
 
 ### Throws
-- `IllegalArgumentException` — the requested recipe could not be loaded in full. Raised when:
-  - a supplied recipe classpath entry is missing, unreadable, or a damaged archive. The loader
-    checks archive structure and reads class files plus `META-INF/rewrite/*.yml`/`*.yaml`
-    resources (including nested paths), validating their sizes and CRCs with a fixed-size buffer.
-    Exploded directories must be traversable and their class/recipe files readable. The message
-    names the offending path: check permissions, restore caller-owned files, or remove only the
-    affected cached JAR and re-run to download it again. Other archive resources and bytecode/YAML
-    semantics are outside this integrity check; repository checksum policy is unchanged;
-  - the recipe is not found in the loaded JARs or on the classpath;
-  - a requested declarative recipe names a recipe in its `recipeList` that cannot be resolved
-    (running only the entries that did resolve would report success for an incomplete migration).
+
+Only precondition errors detected before any execution begins are thrown — see ADR 0012:
+- `IllegalArgumentException` — `projectDir` does not exist or is not a directory, or a custom
+  `ChangeWriter` was supplied without `executionMode(IN_PROCESS)`
 - `IllegalStateException` — `activeRecipe` not set when `build()` is called
+
+A recipe that cannot be resolved — by name, by a named sub-recipe (ADR 0011), or by artifact — is an
+**execution** failure, not a precondition, and is therefore never thrown out of `run()`. It is
+reported by returning a `RunResult` whose `failed` is `true` and whose
+`executionDiagnostics.executionFailure.outcome` is `ExecutorOutcome.RECIPE_UNRESOLVED`. The same is
+true of every other terminal execution failure (worker timeout, heap exhaustion, protocol failure,
+worker crash), including a recipe classpath entry that is missing, unreadable, or a damaged archive
+(the loader probes archive structure and `META-INF/rewrite/*.yml`/`*.yaml` resources with a
+fixed-size buffer before handing them to `ClasspathScanningLoader`). See
+[`RunResult.failed`](#runresult) below.
 
 ### Custom parsers
 
@@ -100,6 +103,8 @@ Return type of `RewriteRunner.run()`.
 | `hasChanges` | `Boolean` | `true` when the recipe produced at least one change, regardless of `dryRun` |
 | `changeCount` | `Int` | Number of changed source files (`results.size + rawDiffs.size`) |
 | `executionDiagnostics` | `ExecutionDiagnostics` | Which pipeline stage produced the run, how many JARs were on the classpath, parser failures, write outcome, and OpenRewrite's estimated time saved |
+| `failed` | `Boolean` | **The single check for whether this run failed** (ADR 0012): `true` when either `executionDiagnostics.executionFailure` is non-null (a terminal execution failure — see [Throws](#throws)) or `executionDiagnostics.writeOutcome.failed` is `true` (a partial disk-apply failure). A hybrid run can have `failed == true` while `changedFiles`/`rawDiffs` still contain changes a partially-successful stage already applied before the failure. |
+| `orThrow()` | `RunResult` | Returns `this` unchanged when `failed` is `false`; otherwise throws `RewriteExecutionException` (carrying this `RunResult` via `.result`) for callers who prefer a fail-fast style over checking `failed` themselves. |
 
 ## ExecutionDiagnostics
 
@@ -114,6 +119,7 @@ data class ExecutionDiagnostics(
     val estimatedTimeSaved: Duration? = null,
     val writeOutcome: WriteOutcome = WriteOutcome.EMPTY,
     val executorAttempts: List<ExecutorAttempt> = emptyList(),
+    val executionFailure: ExecutorAttempt? = null,
 )
 
 data class ParseFailure(val path: String, val reason: String, val parser: String)
@@ -131,7 +137,8 @@ data class WriteOutcome(
 | `parsedFileCount` | Count of successfully parsed source files in the in-process LST path, excluding `ParseError` stubs. `null` when the plugin path ran because no in-process LST was built. |
 | `estimatedTimeSaved` | OpenRewrite's estimate of manual effort avoided by the run, summed across changed files. `null` means the value was not measured or could not be read; `Duration.ZERO` means the run completed and genuinely produced no estimated saving. |
 | `writeOutcome` | Per-file disk apply outcome for LST results. Successes and failures include `ChangeKind` (`CREATED`, `MODIFIED`, `DELETED`) plus project-relative path; failures also include a cause. Dry-run, plugin-only, and no-change runs use `WriteOutcome.EMPTY`. |
-| `executorAttempts` | Compact plugin/worker attempt records: logical executor, phase, PID when available, JVM-policy source, requested/observed heap, duration, outcome, exit code, and sanitized message. |
+| `executorAttempts` | Compact plugin/worker attempt records: logical executor, phase, PID when available, JVM-policy source, requested/observed heap, duration, outcome, exit code, and sanitized message. May legitimately include earlier non-terminal failures (e.g. a Stage 0 attempt that failed and fell through to a successful LST run). |
+| `executionFailure` | Set only when the run's terminal stage failed with no further stage to fall back to (ADR 0012) — classified via `ExecutorOutcome` (`RECIPE_UNRESOLVED`, `TIMEOUT`, `LIKELY_OOM`, `CONFIRMED_HEAP_OOM`, `PROTOCOL_FAILURE`, `FAILED`, `START_FAILURE`), never by matching message text. `null` means the run completed. See [`RunResult.failed`](#runresult). |
 
 ### Write outcomes
 
@@ -158,9 +165,10 @@ from `changedFiles`. Renames are per-file operations, not a transaction across t
 rename chains and swaps with occupied destinations fail rather than overwriting another source.
 Dry-run leaves both paths untouched. Official plugin application uses the plugin's own behavior.
 
-The CLI exits `1` when `writeOutcome.failed` is true and prints a concise stderr summary before
-returning. Library callers should make the same check when partial disk application must fail their
-own workflow.
+The CLI exits `1` when `RunResult.failed` is true (which is itself true when `writeOutcome.failed` is
+true, among other terminal failures — see ADR 0012) and prints a concise stderr summary before
+returning. Library callers should check `RunResult.failed` for the same reason rather than reading
+`writeOutcome.failed` in isolation.
 
 ### Detecting a blind run
 
@@ -454,7 +462,7 @@ Use `parse.excludePaths` (or `excludePaths()` in the builder) to skip additional
 | Code | Meaning |
 |------|---------|
 | `0` | Success (recipe ran; changes may or may not exist) |
-| `1` | Error (invalid args, unknown recipe, unknown output mode, unhandled exception, or one or more LST results could not be applied to disk) |
+| `1` | Error — either a precondition thrown before execution began (invalid args, unknown recipe artifact syntax, unknown output mode), or `RunResult.failed` is `true` (a terminal execution failure such as an unresolved recipe, worker timeout, or heap exhaustion; and/or one or more LST results could not be applied to disk) |
 
 ## KotlinDoc Coverage
 

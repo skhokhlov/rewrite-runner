@@ -2,10 +2,15 @@ package io.github.skhokhlov.rewriterunner.cli
 
 import io.github.skhokhlov.rewriterunner.ExecutionDiagnostics
 import io.github.skhokhlov.rewriterunner.ExecutionMode
+import io.github.skhokhlov.rewriterunner.ExecutorAttempt
+import io.github.skhokhlov.rewriterunner.ExecutorOutcome
+import io.github.skhokhlov.rewriterunner.ExecutorPhase
+import io.github.skhokhlov.rewriterunner.LogicalExecutor
 import io.github.skhokhlov.rewriterunner.RunResult
 import io.github.skhokhlov.rewriterunner.apply.ApplyFailure
 import io.github.skhokhlov.rewriterunner.apply.ChangeKind
 import io.github.skhokhlov.rewriterunner.apply.WriteOutcome
+import io.github.skhokhlov.rewriterunner.execution.JvmConfigurationSource
 import io.github.skhokhlov.rewriterunner.output.OutputMode
 import io.kotest.core.spec.style.FunSpec
 import java.io.ByteArrayOutputStream
@@ -352,6 +357,34 @@ class RunCommandTest :
                                                 "configured failure"
                                             )
                                         )
+                                )
+                        )
+                )
+
+            assertEquals(0, exitCodeFor(successful))
+            assertEquals(1, exitCodeFor(failed))
+        }
+
+        test("exitCodeFor returns 1 when the run has a terminal execution failure (ADR 0012)") {
+            val successful =
+                RunResult(
+                    results = emptyList(),
+                    changedFiles = emptyList(),
+                    projectDir = projectDir,
+                    executionDiagnostics = ExecutionDiagnostics.EMPTY
+                )
+            val failed =
+                successful.copy(
+                    executionDiagnostics =
+                        ExecutionDiagnostics.EMPTY.copy(
+                            executionFailure =
+                                ExecutorAttempt(
+                                    executor = LogicalExecutor.LST_WORKER,
+                                    phase = ExecutorPhase.FULL_FALLBACK,
+                                    jvmConfigurationSource = JvmConfigurationSource.RUNNER,
+                                    durationMillis = 0,
+                                    outcome = ExecutorOutcome.RECIPE_UNRESOLVED,
+                                    message = "Recipe 'com.example.Missing' not found."
                                 )
                         )
                 )

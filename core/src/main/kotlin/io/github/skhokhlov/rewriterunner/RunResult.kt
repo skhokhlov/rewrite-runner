@@ -29,4 +29,35 @@ data class RunResult(
 
     /** Number of source files changed by the recipe. */
     val changeCount: Int get() = results.size + rawDiffs.size
+
+    /**
+     * `true` when this run failed: either a terminal execution failure
+     * ([ExecutionDiagnostics.executionFailure]) or a partial disk-apply failure
+     * ([ExecutionDiagnostics.writeOutcome]). This is the single aggregate callers should check
+     * (ADR 0012) instead of inspecting each failure kind separately.
+     */
+    val failed: Boolean
+        get() = executionDiagnostics.executionFailure != null ||
+            executionDiagnostics.writeOutcome.failed
+
+    /**
+     * Returns this [RunResult] unchanged when [failed] is `false`; otherwise throws
+     * [RewriteExecutionException] carrying this result, for callers who prefer fail-fast over
+     * checking [failed] themselves.
+     */
+    fun orThrow(): RunResult {
+        if (!failed) return this
+        val reasons = buildList {
+            executionDiagnostics.executionFailure?.let {
+                add(it.message ?: "LST execution failed: ${it.outcome}")
+            }
+            if (executionDiagnostics.writeOutcome.failed) {
+                add(
+                    "${executionDiagnostics.writeOutcome.failures.size} change(s) " +
+                        "could not be applied to disk"
+                )
+            }
+        }
+        throw RewriteExecutionException(reasons.joinToString("; "), this)
+    }
 }

@@ -22,12 +22,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Exercises actual child JVM lifecycle and framing failures through the public builder seam. */
+/**
+ * Exercises actual child JVM lifecycle and framing failures through the public builder seam.
+ *
+ * Per ADR 0012 (#272/#271), a terminal worker failure is no longer thrown out of
+ * [RewriteRunner.run] as a [ForkedWorkerException] — it is returned as a failed [RunResult] whose
+ * `executionDiagnostics.executionFailure` carries the classified [ExecutorOutcome]. These tests
+ * assert on the returned result instead of catching an exception.
+ */
 @Tags("worker")
 class ForkedWorkerProtocolLifecycleTest :
     FunSpec({
@@ -101,11 +107,14 @@ class ForkedWorkerProtocolLifecycleTest :
 
         test("an incompatible worker handshake is terminal and never retries work in process") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(projectDir, cacheDir, fixtureCommand("incompatible", requestDirectory)).run()
-            }
 
-            assertEquals(ExecutorOutcome.PROTOCOL_FAILURE, failure.attempt.outcome)
+            assertTrue(result.failed)
+            assertEquals(
+                ExecutorOutcome.PROTOCOL_FAILURE,
+                result.executionDiagnostics.executionFailure?.outcome
+            )
             assertEquals("unchanged\n", Files.readString(projectDir.resolve("sample.txt")))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
@@ -116,16 +125,19 @@ class ForkedWorkerProtocolLifecycleTest :
             val pids = Files.createTempFile("worker-protocol-pids-", ".txt")
             val requestDirectory = AtomicReference<Path?>()
             try {
-                val failure = assertFailsWith<ForkedWorkerException> {
+                val result =
                     runner(
                         projectDir,
                         cacheDir,
                         fixtureCommand("tree", requestDirectory) { listOf(pids.toString()) },
                         timeout = Duration.ofMillis(750)
                     ).run()
-                }
 
-                assertEquals(ExecutorOutcome.TIMEOUT, failure.attempt.outcome)
+                assertTrue(result.failed)
+                assertEquals(
+                    ExecutorOutcome.TIMEOUT,
+                    result.executionDiagnostics.executionFailure?.outcome
+                )
                 val recordedPids = waitForPids(pids)
                 assertTrue(recordedPids.size >= 2, "Fixture did not record parent and child PIDs")
                 assertTrue(
@@ -152,9 +164,7 @@ class ForkedWorkerProtocolLifecycleTest :
                     fixtureCommand("incompatible", AtomicReference()).create(request)
                 }
 
-            assertFailsWith<ForkedWorkerException> {
-                runner(projectDir, relativeCacheDir, command).run()
-            }
+            runner(projectDir, relativeCacheDir, command).run()
 
             assertEquals(
                 relativeCacheDir.toAbsolutePath().normalize().toString(),
@@ -164,7 +174,7 @@ class ForkedWorkerProtocolLifecycleTest :
 
         test("a partial worker response is a terminal protocol failure") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(
                     projectDir,
                     cacheDir,
@@ -172,24 +182,30 @@ class ForkedWorkerProtocolLifecycleTest :
                         listOf(request.responseFile.toString())
                     }
                 ).run()
-            }
 
-            assertEquals(ExecutorOutcome.PROTOCOL_FAILURE, failure.attempt.outcome)
+            assertTrue(result.failed)
+            assertEquals(
+                ExecutorOutcome.PROTOCOL_FAILURE,
+                result.executionDiagnostics.executionFailure?.outcome
+            )
             assertEquals("unchanged\n", Files.readString(projectDir.resolve("sample.txt")))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
 
         test("a missing worker response is a terminal protocol failure") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(
                     projectDir,
                     cacheDir,
                     fixtureCommand("missing-response", requestDirectory)
                 ).run()
-            }
 
-            assertEquals(ExecutorOutcome.PROTOCOL_FAILURE, failure.attempt.outcome)
+            assertTrue(result.failed)
+            assertEquals(
+                ExecutorOutcome.PROTOCOL_FAILURE,
+                result.executionDiagnostics.executionFailure?.outcome
+            )
             assertEquals("unchanged\n", Files.readString(projectDir.resolve("sample.txt")))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
@@ -220,7 +236,7 @@ class ForkedWorkerProtocolLifecycleTest :
 
         test("a real worker heap exhaustion is confirmed from its JVM output") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(
                     projectDir,
                     cacheDir,
@@ -228,28 +244,32 @@ class ForkedWorkerProtocolLifecycleTest :
                     timeout = Duration.ofSeconds(10),
                     workerJvmArgs = listOf("-Xmx32m")
                 ).run()
-            }
 
-            assertEquals(ExecutorOutcome.CONFIRMED_HEAP_OOM, failure.attempt.outcome)
+            assertTrue(result.failed)
+            assertEquals(
+                ExecutorOutcome.CONFIRMED_HEAP_OOM,
+                result.executionDiagnostics.executionFailure?.outcome
+            )
             assertEquals("unchanged\n", Files.readString(projectDir.resolve("sample.txt")))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
 
         test("exit 137 without heap evidence remains only likely OOM") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(projectDir, cacheDir, fixtureCommand("exit-137", requestDirectory)).run()
-            }
 
-            assertEquals(ExecutorOutcome.LIKELY_OOM, failure.attempt.outcome)
-            assertEquals(137, failure.attempt.exitCode)
-            assertFalse(failure.attempt.message.orEmpty().contains("OutOfMemoryError"))
+            assertTrue(result.failed)
+            val failure = result.executionDiagnostics.executionFailure
+            assertEquals(ExecutorOutcome.LIKELY_OOM, failure?.outcome)
+            assertEquals(137, failure?.exitCode)
+            assertFalse(failure?.message.orEmpty().contains("OutOfMemoryError"))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
 
         test("an injected worker start failure is terminal and cleans transport files") {
             val requestDirectory = AtomicReference<Path?>()
-            val failure = assertFailsWith<ForkedWorkerException> {
+            val result =
                 runner(
                     projectDir,
                     cacheDir,
@@ -260,9 +280,12 @@ class ForkedWorkerProtocolLifecycleTest :
                         )
                     }
                 ).run()
-            }
 
-            assertEquals(ExecutorOutcome.START_FAILURE, failure.attempt.outcome)
+            assertTrue(result.failed)
+            assertEquals(
+                ExecutorOutcome.START_FAILURE,
+                result.executionDiagnostics.executionFailure?.outcome
+            )
             assertEquals("unchanged\n", Files.readString(projectDir.resolve("sample.txt")))
             assertFalse(Files.exists(assertNotNull(requestDirectory.get())))
         }
