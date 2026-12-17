@@ -96,7 +96,12 @@ data class ParseFailure(val path: String, val reason: String, val parser: String
  * @property writeOutcome Per-file outcome from applying LST results to disk. Dry-run,
  *   plugin-only, and no-change runs use [WriteOutcome.EMPTY].
  * @property executorAttempts Sanitized plugin/worker process attempts, including configuration
- *   source, observed worker heap when available, outcome, and bounded failure context.
+ *   source, observed worker heap when available, outcome, and bounded failure context. May
+ *   legitimately contain earlier non-terminal failures (e.g. a Stage 0 attempt that failed and
+ *   fell through to a successful LST run) — see [executionFailure] for the terminal signal.
+ * @property executionFailure Set only when the run's terminal stage failed with no further stage
+ *   to fall back to (ADR 0012). `null` means the run completed — including runs where an earlier,
+ *   non-terminal stage failed and a later one succeeded. See [RunResult.failed].
  */
 data class ExecutionDiagnostics(
     val stageUsed: UsedExecutionStage?,
@@ -105,7 +110,8 @@ data class ExecutionDiagnostics(
     val parsedFileCount: Int? = null,
     val estimatedTimeSaved: Duration? = null,
     val writeOutcome: WriteOutcome = WriteOutcome.EMPTY,
-    val executorAttempts: List<ExecutorAttempt> = emptyList()
+    val executorAttempts: List<ExecutorAttempt> = emptyList(),
+    val executionFailure: ExecutorAttempt? = null
 ) {
     companion object {
         val PLUGIN = ExecutionDiagnostics(UsedExecutionStage.PLUGIN, 0)
