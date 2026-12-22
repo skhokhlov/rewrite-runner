@@ -85,7 +85,10 @@ open class RecipeArtifactResolver(private val context: AetherContext, val logger
                     partial
                 } else {
                     logger.error("Cannot resolve recipe artifacts: $firstError")
-                    throw e
+                    throw RecipeResolutionException(
+                        "Cannot resolve recipe artifacts: $firstError",
+                        e
+                    )
                 }
             }
 
@@ -135,7 +138,7 @@ open class RecipeArtifactResolver(private val context: AetherContext, val logger
                     partial
                 } else {
                     logger.error("Cannot resolve $resolvedCoord: $firstError")
-                    throw e
+                    throw RecipeResolutionException("Cannot resolve $resolvedCoord: $firstError", e)
                 }
             }
 

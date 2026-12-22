@@ -73,7 +73,14 @@ internal data class WorkerResponseEnvelope(
     val requestId: String,
     val success: Boolean,
     val outcome: WorkerOutcomePayload? = null,
-    val message: String? = null
+    val message: String? = null,
+    /**
+     * Name of the [ExecutorOutcome] the worker itself classified its failure as (ADR 0012), so
+     * the parent does not have to guess from exit code/stderr text. `null` on success, or when
+     * the worker crashed before it could classify (the parent then falls back to
+     * `classifyFailure(exitCode, stderr)`).
+     */
+    val failureOutcome: String? = null
 )
 
 internal data class WorkerOutcomePayload(
@@ -171,7 +178,12 @@ object WorkerMain {
                 )
             )
         } catch (t: Throwable) {
-            publishFailure(responseFile, sanitize(t.message), envelope.request.requestId)
+            publishFailure(
+                responseFile,
+                sanitize(t.message),
+                envelope.request.requestId,
+                classifyExecutionFailure(t).name
+            )
             System.exit(1)
         }
     }
@@ -198,14 +210,19 @@ private fun Array<String>.valueAfter(option: String): String? {
     return getOrNull(index + 1)
 }
 
-private fun publishFailure(responseFile: Path, message: String?, requestId: String = "unknown") {
+private fun publishFailure(
+    responseFile: Path,
+    message: String?,
+    requestId: String = "unknown",
+    failureOutcome: String? = null
+) {
     publishResponse(
         responseFile,
         WorkerResponseEnvelope(
             requestId = requestId,
             success = false,
-            message =
-                message ?: "worker failed"
+            message = message ?: "worker failed",
+            failureOutcome = failureOutcome
         )
     )
 }
@@ -505,11 +522,14 @@ internal class ForkedLstExecutor(
                 )
             }
             if (!response.success || response.outcome == null || exitCode != 0) {
+                val outcome = response.failureOutcome
+                    ?.let { name -> runCatching { ExecutorOutcome.valueOf(name) }.getOrNull() }
+                    ?: classifyFailure(exitCode, stderrTail.value())
                 throw failure(
                     request.scope,
                     jvm,
                     startedAt,
-                    classifyFailure(exitCode, stderrTail.value()),
+                    outcome,
                     response.message ?: "LST worker failed",
                     process,
                     observed

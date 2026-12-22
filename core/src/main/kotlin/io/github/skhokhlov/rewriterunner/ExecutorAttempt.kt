@@ -17,8 +17,15 @@ enum class ExecutorOutcome {
     TIMEOUT,
     LIKELY_OOM,
     CONFIRMED_HEAP_OOM,
-    PROTOCOL_FAILURE
+    PROTOCOL_FAILURE,
+
+    /** The recipe itself (by name, sub-recipe, or artifact) could not be resolved. See ADR 0011. */
+    RECIPE_UNRESOLVED
 }
+
+/** `true` for every outcome other than [ExecutorOutcome.SUCCESS] and [ExecutorOutcome.NO_CHANGES]. */
+val ExecutorOutcome.isFailure: Boolean
+    get() = this != ExecutorOutcome.SUCCESS && this != ExecutorOutcome.NO_CHANGES
 
 /**
  * Serializable, sanitized record of a process attempt. It deliberately contains no raw command,
