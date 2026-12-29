@@ -7,7 +7,6 @@ import io.github.skhokhlov.rewriterunner.config.ToolConfig
 import io.github.skhokhlov.rewriterunner.execution.AutomaticHeapSizer
 import io.github.skhokhlov.rewriterunner.execution.EffectiveJvmArguments
 import io.github.skhokhlov.rewriterunner.execution.ForkedPostPluginExecutor
-import io.github.skhokhlov.rewriterunner.execution.ForkedWorkerException
 import io.github.skhokhlov.rewriterunner.execution.InProcessLstExecutor
 import io.github.skhokhlov.rewriterunner.execution.JvmArgumentPolicy
 import io.github.skhokhlov.rewriterunner.execution.PostPluginExecutionOutcome
@@ -131,7 +130,9 @@ internal class RunCoordinator(
         }
     }
 
-    private fun runFullFallback(
+    /** Internal (rather than private) so tests can exercise the Partial-preservation merge
+     *  directly, without fabricating a real Stage 0 plugin subprocess. */
+    internal fun runFullFallback(
         effective: EffectiveConfiguration,
         partial: PluginRunResult.Partial?,
         attempts: MutableList<ExecutorAttempt>
@@ -172,7 +173,8 @@ internal class RunCoordinator(
                                 outcome.diagnostics.estimatedTimeSaved ?: Duration.ZERO
                             )
                         },
-                    executorAttempts = attempts.toList()
+                    executorAttempts = attempts.toList(),
+                    executionFailure = execution.attempt.takeIf { it.outcome.isFailure }
                 )
         )
     }
@@ -186,32 +188,10 @@ internal class RunCoordinator(
             return pluginOnlyResult(pluginResult, attempts)
         }
         val request = effective.request(WorkerScope.SPECIALIZED_ONLY)
-        val execution = try {
-            executePostPlugin(effective, request)
-        } catch (failure: ForkedWorkerException) {
-            loggerSpecializedFailure(failure.message)
-            attempts += failure.attempt
-            return pluginOnlyResult(pluginResult, attempts)
-        } catch (failure: Exception) {
-            loggerSpecializedFailure(failure.message)
-            attempts +=
-                ExecutorAttempt(
-                    executor = LogicalExecutor.LST_WORKER,
-                    phase = ExecutorPhase.SPECIALIZED_ONLY,
-                    jvmConfigurationSource =
-                        if (effective.mode == ExecutionMode.FORKED) {
-                            JvmArgumentPolicy.forWorker(
-                                effective.execution.executorJvmArgs,
-                                effective.execution.lstWorker.jvmArgs
-                            ).source
-                        } else {
-                            io.github.skhokhlov.rewriterunner.execution
-                                .JvmConfigurationSource.RUNNER
-                        },
-                    durationMillis = 0,
-                    outcome = ExecutorOutcome.FAILED,
-                    message = failure.message?.take(2_000)
-                )
+        val execution = executePostPlugin(effective, request)
+        if (execution.attempt.outcome.isFailure) {
+            loggerSpecializedFailure(execution.attempt.message)
+            attempts += execution.attempt
             return pluginOnlyResult(pluginResult, attempts)
         }
         attempts += execution.attempt
@@ -296,7 +276,7 @@ internal class RunCoordinator(
         message = attempt.message?.take(2_000)
     )
 
-    private fun resolve(): EffectiveConfiguration {
+    internal fun resolve(): EffectiveConfiguration {
         val configFile =
             config.configFile
                 ?: RewriteRunner.findConfigCaseInsensitive(config.projectDir)
@@ -493,7 +473,7 @@ internal class RunCoordinator(
         }
     }
 
-    private data class EffectiveConfiguration(
+    internal data class EffectiveConfiguration(
         val mode: ExecutionMode,
         val execution: ExecutionConfig,
         val toolConfig: ToolConfig,

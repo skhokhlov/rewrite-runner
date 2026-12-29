@@ -259,6 +259,12 @@ class RunCommand : Callable<Int> {
                 spec.commandLine().out
             ).format(runResult)
 
+            runResult.executionDiagnostics.executionFailure?.let { failure ->
+                spec.commandLine().err.println(
+                    "ERROR: ${failure.message ?: "LST execution failed: ${failure.outcome}"}"
+                )
+                spec.commandLine().err.flush()
+            }
             if (runResult.executionDiagnostics.writeOutcome.failed) {
                 printWriteFailures(runResult.executionDiagnostics.writeOutcome)
             }
@@ -288,8 +294,7 @@ class RunCommand : Callable<Int> {
     }
 }
 
-internal fun exitCodeFor(result: RunResult): Int =
-    if (result.executionDiagnostics.writeOutcome.failed) 1 else 0
+internal fun exitCodeFor(result: RunResult): Int = if (result.failed) 1 else 0
 
 /** Case-insensitive converter so both "diff" and "DIFF" are accepted on the CLI. */
 private class OutputModeConverter : ITypeConverter<OutputMode> {

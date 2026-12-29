@@ -272,20 +272,22 @@ class RecipeLoader(val logger: RunnerLogger) : AutoCloseable {
             try {
                 env.activateRecipes(activeRecipeName)
             } catch (e: RecipeException) {
-                throw IllegalArgumentException(
+                throw RecipeResolutionException(
                     "Recipe '$activeRecipeName' not found. " +
                         "Verify the recipe name and that the correct recipe artifact is supplied via --recipe-artifact.",
                     e
                 )
             }
         val unresolved = unresolvedRecipeNames(recipe)
-        require(unresolved.isEmpty()) {
-            "Recipe '$activeRecipeName' could not be fully resolved: " +
-                "${unresolved.joinToString(", ")} " +
-                (if (unresolved.size == 1) "does" else "do") +
-                " not exist. Running only the steps that did resolve would silently produce an " +
-                "incomplete migration. Verify the recipe names and that every recipe JAR they " +
-                "need is supplied via --recipe-artifact."
+        if (unresolved.isNotEmpty()) {
+            val does = if (unresolved.size == 1) "does" else "do"
+            throw RecipeResolutionException(
+                "Recipe '$activeRecipeName' could not be fully resolved: " +
+                    "${unresolved.joinToString(", ")} $does not exist. Running only the steps " +
+                    "that did resolve would silently produce an incomplete migration. Verify " +
+                    "the recipe names and that every recipe JAR they need is supplied via " +
+                    "--recipe-artifact."
+            )
         }
         return recipe
     }

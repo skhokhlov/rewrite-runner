@@ -1,10 +1,16 @@
 package io.github.skhokhlov.rewriterunner
 
+import io.github.skhokhlov.rewriterunner.apply.ApplyFailure
+import io.github.skhokhlov.rewriterunner.apply.ChangeKind
+import io.github.skhokhlov.rewriterunner.apply.WriteOutcome
+import io.github.skhokhlov.rewriterunner.execution.JvmConfigurationSource
 import io.kotest.core.spec.style.FunSpec
 import java.nio.file.Paths
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.openrewrite.ExecutionContext
 import org.openrewrite.InMemoryExecutionContext
@@ -170,5 +176,73 @@ class RunResultTest :
                 ExecutionDiagnostics.PLUGIN.parsedFileCount,
                 "Stage 0 plugin execution does not build an in-process LST"
             )
+        }
+
+        // ─── failed / orThrow (ADR 0012) ──────────────────────────────────────────
+
+        fun executionFailureAttempt(): ExecutorAttempt = ExecutorAttempt(
+            executor = LogicalExecutor.LST_WORKER,
+            phase = ExecutorPhase.FULL_FALLBACK,
+            jvmConfigurationSource = JvmConfigurationSource.RUNNER,
+            durationMillis = 0,
+            outcome = ExecutorOutcome.RECIPE_UNRESOLVED,
+            message = "Recipe 'com.example.Missing' not found."
+        )
+
+        fun writeFailureOutcome(): WriteOutcome = WriteOutcome(
+            failures = listOf(ApplyFailure(ChangeKind.MODIFIED, "fail.txt", "disk full"))
+        )
+
+        fun resultWith(diagnostics: ExecutionDiagnostics): RunResult = RunResult(
+            results = emptyList(),
+            changedFiles = emptyList(),
+            projectDir = projectDir,
+            executionDiagnostics = diagnostics
+        )
+
+        test("failed is false for a clean success") {
+            assertFalse(resultWith(emptyDiagnostics).failed)
+        }
+
+        test("failed is true when executionFailure is set") {
+            val result =
+                resultWith(emptyDiagnostics.copy(executionFailure = executionFailureAttempt()))
+            assertTrue(result.failed)
+        }
+
+        test("failed is true when writeOutcome failed") {
+            val result = resultWith(emptyDiagnostics.copy(writeOutcome = writeFailureOutcome()))
+            assertTrue(result.failed)
+        }
+
+        test("failed is true when both executionFailure and writeOutcome failed") {
+            val result =
+                resultWith(
+                    emptyDiagnostics.copy(
+                        executionFailure = executionFailureAttempt(),
+                        writeOutcome = writeFailureOutcome()
+                    )
+                )
+            assertTrue(result.failed)
+        }
+
+        test("orThrow returns the same result unchanged on success") {
+            val result = resultWith(emptyDiagnostics)
+            assertSame(result, result.orThrow())
+        }
+
+        test("orThrow throws RewriteExecutionException carrying the result on execution failure") {
+            val result =
+                resultWith(emptyDiagnostics.copy(executionFailure = executionFailureAttempt()))
+            val ex = assertFailsWith<RewriteExecutionException> { result.orThrow() }
+            assertSame(result, ex.result)
+            assertTrue(ex.message!!.contains("not found"))
+        }
+
+        test("orThrow throws RewriteExecutionException on write-outcome failure") {
+            val result = resultWith(emptyDiagnostics.copy(writeOutcome = writeFailureOutcome()))
+            val ex = assertFailsWith<RewriteExecutionException> { result.orThrow() }
+            assertSame(result, ex.result)
+            assertTrue(ex.message!!.contains("1 change(s)"))
         }
     })
